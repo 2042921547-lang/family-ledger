@@ -4,7 +4,7 @@
 
 ## 运行
 
-cd "C:\Users\86158\Documents\Codex\2026-12-03\wo\outputs\family-ledger"
+cd "文件地址"
 
 ```bash
 npm run dev
