@@ -1,5 +1,5 @@
 import { ASSET_CLASSES } from "./accounts.js";
-import { postEntry, postExpense, postTransfer } from "./ledger.js";
+import { accountBalanceAt, postEntry, postExpense, postTransfer } from "./ledger.js";
 import { firstDayOfNextMonth, monthBounds, parseLocalDate } from "./money.js";
 
 export function createReserveCard(state, input) {
@@ -161,8 +161,15 @@ export function withdrawReserve(
 ) {
   const reserve = state.reserveCards.find((item) => item.id === reserveId);
   if (!reserve) throw new Error("找不到储备卡片");
+  if (reserve.fundingMode !== "transfer") {
+    throw new Error("仅指定用途的储备没有真实专户资金，请使用取消用途");
+  }
   const balance = getReserveBalance(state, reserveId);
   if (amountCents <= 0 || amountCents > balance) throw new Error("转回金额不能超过当前余额");
+  const accountBalance = accountBalanceAt(state, reserve.linkedCashAccountId, date);
+  if (amountCents > accountBalance) {
+    throw new Error("转回金额不能超过专户实际可用余额");
+  }
   const entry = postTransfer(state, {
     date,
     amountCents,

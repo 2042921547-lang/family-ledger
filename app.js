@@ -102,12 +102,23 @@ import {
   clearStoredState,
   createInitialState,
   exportState,
+  exportRawBackup,
   importState,
   loadState,
   saveState,
 } from "./js/store.js";
 
-let state = loadState();
+let state;
+let loadFailure = "";
+let loadFailureRaw = "";
+try {
+  state = loadState();
+} catch (error) {
+  console.error("Failed to load ledger state", error);
+  state = createInitialState();
+  loadFailure = error.message;
+  loadFailureRaw = error.rawState || "";
+}
 let activePage = "dashboard";
 let dashboardAnchor = todayString();
 let ledgerMonth = monthKey(todayString());
@@ -224,6 +235,9 @@ function render() {
 }
 
 function persist(message) {
+  if (loadFailure) {
+    throw new Error("本地账本加载失败，已暂停自动写入。请先导入有效备份或清空损坏账本。");
+  }
   saveState(state);
   if (message) showToast(message);
 }
@@ -994,7 +1008,11 @@ function renderReserveCard(reserve) {
         <button class="button button-small button-primary" data-reserve-action="contribute" data-reserve-id="${reserve.id}" type="button">存入</button>
         <button class="button button-small button-ghost" data-reserve-action="use_expense" data-reserve-id="${reserve.id}" type="button">用于支出</button>
         <button class="button button-small button-ghost" data-reserve-action="use_asset" data-reserve-id="${reserve.id}" type="button">购置资产</button>
-        <button class="button button-small button-ghost" data-reserve-action="withdraw" data-reserve-id="${reserve.id}" type="button">转回</button>
+        ${
+          reserve.fundingMode === "transfer"
+            ? `<button class="button button-small button-ghost" data-reserve-action="withdraw" data-reserve-id="${reserve.id}" type="button">转回</button>`
+            : ""
+        }
         <button class="button button-small button-ghost" data-reserve-action="adjust" data-reserve-id="${reserve.id}" type="button">调整</button>
         <button class="button button-small button-ghost" data-reserve-action="release" data-reserve-id="${reserve.id}" type="button">取消用途</button>
         <button class="button button-small button-ghost" data-reserve-status="${reserve.status === "active" ? "paused" : "active"}" data-reserve-id="${reserve.id}" type="button">${reserve.status === "active" ? "暂停" : "恢复"}</button>
@@ -1312,6 +1330,10 @@ function openLoanPayment(loanId, early) {
   if (!loan) return;
   const summary = getLoanSummary(loan, state.loanPayments);
   const next = summary.nextPayment;
+  if (!early && !next) {
+    showToast("当前没有待还款期次", "error");
+    return;
+  }
   const principalCents = early ? summary.remainingPrincipalCents : next?.principalCents || 0;
   const interestCents = early ? 0 : next?.interestCents || 0;
   const feeCents = 0;
@@ -1325,12 +1347,12 @@ function openLoanPayment(loanId, early) {
       <form id="loan-payment-form" class="form-grid">
         <label class="field"><span>还款日期</span><input class="input" name="date" type="date" value="${early ? todayString() : next?.dueDate || todayString()}" required /></label>
         <label class="field"><span>支付账户</span><select class="select" name="paymentAccountId">${cashAccountOptions(loan.paymentAccountId)}</select></label>
-        <label class="field"><span>偿还本金（元）</span><input class="input" name="principal" type="number" min="0" step="0.01" value="${centsToYuan(principalCents)}" required /></label>
+        <label class="field"><span>偿还本金（元）</span><input class="input" name="principal" type="number" min="0" step="0.01" value="${centsToYuan(principalCents)}" readonly required /></label>
         <label class="field"><span>利息（元）</span><input class="input" name="interest" type="number" min="0" step="0.01" value="${centsToYuan(interestCents)}" required /></label>
         <label class="field"><span>手续费（元）</span><input class="input" name="fee" type="number" min="0" step="0.01" value="${centsToYuan(feeCents)}" required /></label>
         <label class="field"><span>本期总额（元）</span><input class="input" id="loan-payment-total" type="number" value="${centsToYuan(principalCents + interestCents + feeCents)}" readonly /></label>
         <label class="field field-full"><span>备注</span><input class="input" name="note" /></label>
-        <div class="warning-box field-full">${early ? "提前结清会保留历史还款记录，并将其余未到期计划标记为跳过。" : "本金只减少负债，利息和手续费进入当期费用。"}</div>
+        <div class="warning-box field-full">${early ? "提前结清必须一次偿还全部剩余本金，并保留历史还款记录。" : "本期本金按还款计划锁定；利息和手续费进入当期费用。"}</div>
         <div class="form-actions field-full">
           <button class="button button-ghost" id="loan-payment-cancel" type="button">取消</button>
           <button class="button button-primary" type="submit">确认还款</button>
@@ -2131,6 +2153,11 @@ function renderSettings() {
       <section class="panel">
         <div class="panel-head"><div><h2>数据</h2><p>${state.entries.length} 笔交易 · ${ACCOUNTS.length} 个科目</p></div></div>
         <div class="panel-body stack" style="gap:10px">
+          ${
+            loadFailure
+              ? `<div class="warning-box">${escapeHtml(loadFailure)}。为防止覆盖原始数据，自动保存已暂停；请先导出原始恢复文件，或导入经过校验的有效备份。</div>`
+              : ""
+          }
           <button class="button button-ghost" id="settings-export" type="button">导出 JSON 备份</button>
           <button class="button button-ghost" id="settings-import-button" type="button">导入 JSON 备份</button>
           <input id="settings-import-file" class="hidden" type="file" accept=".json,application/json" />
@@ -2203,7 +2230,13 @@ function renderSettings() {
     }
   });
 
-  document.querySelector("#settings-export").addEventListener("click", () => exportState(state));
+  document.querySelector("#settings-export").addEventListener("click", () => {
+    if (loadFailureRaw) {
+      exportRawBackup(loadFailureRaw, "load-recovery");
+    } else {
+      exportState(state);
+    }
+  });
   document.querySelector("#settings-import-button").addEventListener("click", () => {
     document.querySelector("#settings-import-file").click();
   });
@@ -2211,8 +2244,15 @@ function renderSettings() {
     const file = event.target.files?.[0];
     if (!file) return;
     try {
+      if (loadFailureRaw) {
+        exportRawBackup(loadFailureRaw, "pre-import-recovery");
+      } else {
+        exportState(state);
+      }
       const imported = await importState(file);
       state = imported;
+      loadFailure = "";
+      loadFailureRaw = "";
       persist("备份已导入");
       render();
     } catch (error) {
@@ -2224,6 +2264,8 @@ function renderSettings() {
     if (!window.confirm("清空当前账本？请先确认已经导出备份。")) return;
     clearStoredState();
     state = createInitialState();
+    loadFailure = "";
+    loadFailureRaw = "";
     persist("账本已清空");
     render();
   });
@@ -3199,6 +3241,10 @@ function downloadText(filename, text, type = "application/json") {
 }
 
 function loadDemoLedger() {
+  if (loadFailure) {
+    showToast("本地账本加载失败，请先导出恢复文件或导入有效备份", "error");
+    return;
+  }
   if (state.entries.length && !window.confirm("载入示例会替换当前账本，是否继续？")) return;
   const demo = createInitialState();
   const now = new Date();
@@ -3291,6 +3337,9 @@ modal.addEventListener("click", (event) => {
 modal.addEventListener("close", () => modal.classList.remove("modal-wide"));
 
 setPage("dashboard");
+if (loadFailure) {
+  showToast("本地账本加载失败，已暂停自动保存。请到设置页导出恢复文件或导入有效备份。", "error");
+}
 
 initPWA({
   installAvailable() {

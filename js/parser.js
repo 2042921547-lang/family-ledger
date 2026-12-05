@@ -6,7 +6,12 @@ import {
   TRANSFER_TARGET_ACCOUNTS,
   accountById,
 } from "./accounts.js";
-import { todayString, toDateString, yuanToCents } from "./money.js";
+import {
+  isValidDateString,
+  todayString,
+  toDateString,
+  yuanToCents,
+} from "./money.js";
 
 const PAYMENT_KEYWORDS = [
   { keywords: ["微信", "wechat"], accountId: "wechat" },
@@ -43,22 +48,83 @@ function extractAmount(text) {
   return yuanToCents(matches[0][1]);
 }
 
+function removeTextRange(text, index, length) {
+  return `${text.slice(0, index)} ${text.slice(index + length)}`;
+}
+
+function dateFromParts(year, month, day) {
+  const date = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return isValidDateString(date) ? date : null;
+}
+
 function extractDate(text, fallback = todayString()) {
-  const iso = text.match(/(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?/);
-  if (iso) {
-    return `${iso[1]}-${String(iso[2]).padStart(2, "0")}-${String(iso[3]).padStart(2, "0")}`;
+  const fullDatePattern =
+    /(?<!\d)(20\d{2})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?!\d)/g;
+  const fullDateMatches = [...text.matchAll(fullDatePattern)];
+  let invalidDateMatch = null;
+  for (const match of fullDateMatches) {
+    const date = dateFromParts(Number(match[1]), Number(match[2]), Number(match[3]));
+    if (date) {
+      return {
+        date,
+        text: removeTextRange(text, match.index, match[0].length),
+        warning: "",
+      };
+    }
+    invalidDateMatch ||= match;
   }
 
-  const monthDay = text.match(/(\d{1,2})[-/.月](\d{1,2})日?/);
-  if (monthDay) {
-    const date = new Date();
-    return `${date.getFullYear()}-${String(monthDay[1]).padStart(2, "0")}-${String(monthDay[2]).padStart(2, "0")}`;
+  let workingText = text;
+  if (invalidDateMatch) {
+    workingText = removeTextRange(
+      workingText,
+      invalidDateMatch.index,
+      invalidDateMatch[0].length,
+    );
+  }
+
+  const monthDayPattern = /(?<!\d)(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?!\d)/g;
+  let invalidMonthDayMatch = null;
+  for (const match of workingText.matchAll(monthDayPattern)) {
+    const month = Number(match[1]);
+    if (month < 1 || month > 12) continue;
+    const date = dateFromParts(new Date().getFullYear(), month, Number(match[2]));
+    if (date) {
+      return {
+        date,
+        text: removeTextRange(workingText, match.index, match[0].length),
+        warning: "",
+      };
+    }
+    invalidMonthDayMatch ||= match;
+  }
+
+  if (invalidMonthDayMatch) {
+    const cleanedText = removeTextRange(
+      workingText,
+      invalidMonthDayMatch.index,
+      invalidMonthDayMatch[0].length,
+    );
+    return {
+      date: fallback,
+      text: cleanedText,
+      warning: `日期“${invalidMonthDayMatch[0]}”无效，已使用${fallback}`,
+    };
+  }
+
+  if (invalidDateMatch) {
+    return {
+      date: fallback,
+      text: workingText,
+      warning: `日期“${invalidDateMatch[0]}”无效，已使用${fallback}`,
+    };
   }
 
   const date = new Date(fallback);
+  if (!Number.isFinite(date.getTime())) date.setTime(Date.now());
   if (text.includes("前天")) date.setDate(date.getDate() - 2);
   if (text.includes("昨天")) date.setDate(date.getDate() - 1);
-  return toDateString(date);
+  return { date: toDateString(date), text, warning: "" };
 }
 
 function extractPayment(text, fallback = "bank") {
@@ -131,12 +197,14 @@ function inferPrepaidType(text) {
 
 export function parseNaturalLanguage(text, settings = {}) {
   const normalized = String(text || "").trim();
-  const amountCents = extractAmount(normalized);
-  const date = extractDate(normalized);
+  const dateResult = extractDate(normalized);
+  const amountCents = extractAmount(dateResult.text);
+  const date = dateResult.date;
   const paymentAccountId = extractPayment(normalized);
   const threshold = Number(settings.capitalizationThresholdCents || 200000);
   const warnings = [];
 
+  if (dateResult.warning) warnings.push(dateResult.warning);
   if (!normalized) {
     return {
       type: "expense",
@@ -293,6 +361,7 @@ export function parseNaturalLanguageBatch(text, settings = {}) {
 
 export function normalizeAIDraft(raw, settings = {}) {
   const fallback = parseNaturalLanguage(raw.description || "", settings);
+  const validAIDate = isValidDateString(raw.date);
   const allowedTypes = new Set([
     "expense",
     "income",
@@ -313,11 +382,14 @@ export function normalizeAIDraft(raw, settings = {}) {
     ...fallback,
     ...raw,
     type: raw.type,
-    date: /^20\d{2}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : fallback.date,
+    date: validAIDate ? raw.date : fallback.date,
     amountCents,
     description: raw.description || fallback.description,
     confidence: Number(raw.confidence ?? 0.75),
-    warnings: Array.isArray(raw.warnings) ? raw.warnings : [],
+    warnings: [
+      ...(Array.isArray(raw.warnings) ? raw.warnings : []),
+      ...(raw.date && !validAIDate ? ["模型返回的日期无效，已使用规则解析日期"] : []),
+    ],
   };
 
   if (draft.type === "expense") {
@@ -402,8 +474,8 @@ export function normalizeAIDraftBatch(raw, settings = {}) {
     if (!Number.isInteger(draft.amountCents) || draft.amountCents <= 0) {
       validationErrors.push("金额必须大于零");
     }
-    if (!/^20\d{2}-\d{2}-\d{2}$/.test(draft.date)) {
-      validationErrors.push("日期格式无效");
+    if (!isValidDateString(draft.date)) {
+      validationErrors.push("日期无效");
     }
     return {
       ...draft,

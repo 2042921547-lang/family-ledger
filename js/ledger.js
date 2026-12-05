@@ -3,6 +3,7 @@ import { markFutureScheduleSkipped } from "./loans.js";
 import {
   addMonths,
   firstDayOfNextMonth,
+  isValidDateString,
   monthIndexBetween,
   monthKey,
 } from "./money.js";
@@ -37,6 +38,7 @@ function validateLines(lines) {
 }
 
 export function postEntry(state, payload) {
+  if (!isValidDateString(payload.date)) throw new Error("交易日期无效");
   assertDateOpen(state, payload.date);
   const { debit, credit } = validateLines(payload.lines);
   const entry = {
@@ -337,7 +339,39 @@ export function postLoanPayment(
   if (!Number.isInteger(principalCents) || principalCents < 0) throw new Error("本金金额无效");
   if (!Number.isInteger(interestCents) || interestCents < 0) throw new Error("利息金额无效");
   if (!Number.isInteger(feeCents) || feeCents < 0) throw new Error("手续费金额无效");
-  if (principalCents > loan.remainingPrincipalCents) throw new Error("还款本金不能超过剩余本金");
+  const remainingBefore = Number(loan.remainingPrincipalCents ?? loan.principalCents);
+  if (!Number.isInteger(remainingBefore) || remainingBefore < 0) {
+    throw new Error("借款剩余本金无效");
+  }
+  if (principalCents > remainingBefore) throw new Error("还款本金不能超过剩余本金");
+
+  let scheduleItem = null;
+  if (early) {
+    if (principalCents !== remainingBefore) {
+      throw new Error("提前结清必须一次偿还全部剩余本金");
+    }
+  } else {
+    const schedule = Array.isArray(loan.generatedSchedule) ? loan.generatedSchedule : [];
+    scheduleItem = scheduleSequence
+      ? schedule.find((item) => item.sequence === scheduleSequence)
+      : schedule.find((item) => ["planned", "partial"].includes(item.status));
+    if (!scheduleItem) throw new Error("找不到待还期次");
+    if (!["planned", "partial"].includes(scheduleItem.status)) {
+      throw new Error("该期次已经还款或跳过，请勿重复提交");
+    }
+    if (
+      (state.loanPayments || []).some(
+        (payment) =>
+          payment.loanId === loanId &&
+          payment.scheduleSequence === scheduleItem.sequence,
+      )
+    ) {
+      throw new Error("该期次已经存在还款记录，请勿重复提交");
+    }
+    if (principalCents !== scheduleItem.principalCents) {
+      throw new Error("偿还本金必须与当前期还款计划一致");
+    }
+  }
   const total = principalCents + interestCents + feeCents;
   if (total !== paymentCents || total <= 0) throw new Error("还款总额与本金、利息和手续费不一致");
 
@@ -366,13 +400,8 @@ export function postLoanPayment(
     },
   });
 
-  loan.remainingPrincipalCents = Math.max(0, loan.remainingPrincipalCents - principalCents);
+  loan.remainingPrincipalCents = Math.max(0, remainingBefore - principalCents);
   loan.updatedAt = new Date().toISOString();
-  const scheduleItem = early
-    ? null
-    : (scheduleSequence &&
-        loan.generatedSchedule.find((item) => item.sequence === scheduleSequence)) ||
-      loan.generatedSchedule.find((item) => ["planned", "partial"].includes(item.status));
   if (scheduleItem) {
     scheduleItem.status = "paid";
     scheduleItem.entryId = entry.id;
@@ -382,7 +411,7 @@ export function postLoanPayment(
     scheduleItem.remainingPrincipalCents = loan.remainingPrincipalCents;
   }
   if (early || loan.remainingPrincipalCents === 0) {
-    markFutureScheduleSkipped(loan, date);
+    markFutureScheduleSkipped(loan, "0000-00-00");
   }
   if (loan.remainingPrincipalCents === 0) loan.status = "paid_off";
 

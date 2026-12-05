@@ -70,10 +70,43 @@ export function parseLocalDate(dateString) {
   return new Date(year, month - 1, day, 12, 0, 0, 0);
 }
 
+export function isValidDateString(dateString) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateString || ""));
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
 export function addMonths(dateString, months) {
+  if (!isValidDateString(dateString)) throw new Error("日期格式无效");
   const date = parseLocalDate(dateString);
-  date.setMonth(date.getMonth() + Number(months || 0));
-  return toDateString(date);
+  const targetMonthStart = new Date(
+    date.getFullYear(),
+    date.getMonth() + Number(months || 0),
+    1,
+    12,
+    0,
+    0,
+    0,
+  );
+  const lastDay = new Date(
+    targetMonthStart.getFullYear(),
+    targetMonthStart.getMonth() + 1,
+    0,
+    12,
+    0,
+    0,
+    0,
+  ).getDate();
+  targetMonthStart.setDate(Math.min(date.getDate(), lastDay));
+  return toDateString(targetMonthStart);
 }
 
 export function firstDayOfNextMonth(dateString) {
