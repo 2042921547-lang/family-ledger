@@ -1,0 +1,11 @@
+{
+  "name": "family-ledger",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "A local-first household management ledger with natural-language entry.",
+  "scripts": {
+    "dev": "node scripts/dev-server.js",
+    "test": "node --test"
+  }
+}

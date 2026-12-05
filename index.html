@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="本地优先的家庭管理总账" />
+    <meta name="theme-color" content="#17483c" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="家账" />
+    <title>家账 · 家庭管理总账</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">账</span>
+          <div>
+            <strong>家账</strong>
+            <span>Household Ledger</span>
+          </div>
+        </div>
+
+        <nav class="main-nav" aria-label="主导航">
+          <button class="nav-item active" data-page="dashboard">
+            <span class="nav-index">01</span>
+            <span>概览</span>
+          </button>
+          <button class="nav-item" data-page="ledger">
+            <span class="nav-index">02</span>
+            <span>日记账</span>
+          </button>
+          <button class="nav-item" data-page="assets">
+            <span class="nav-index">03</span>
+            <span>资产与科目</span>
+          </button>
+          <button class="nav-item" data-page="planning">
+            <span class="nav-index">04</span>
+            <span>储备与借款</span>
+          </button>
+          <button class="nav-item" data-page="reports">
+            <span class="nav-index">05</span>
+            <span>报表</span>
+          </button>
+          <button class="nav-item" data-page="settings">
+            <span class="nav-index">06</span>
+            <span>设置</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-foot">
+          <span class="storage-dot"></span>
+          <span>本地账本</span>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <div>
+            <p class="page-eyebrow" id="page-eyebrow">家庭管理会计</p>
+            <h1 id="page-title">概览</h1>
+          </div>
+          <div class="top-actions">
+            <button class="button button-ghost" id="button-backup" type="button">备份</button>
+            <button class="button button-primary" id="button-quick-entry" type="button">记一笔</button>
+          </div>
+        </header>
+
+        <div id="page-root" class="page-root"></div>
+      </main>
+    </div>
+
+    <nav class="mobile-nav" aria-label="移动端导航">
+      <button class="active" data-page="dashboard">概览</button>
+      <button data-page="ledger">日记账</button>
+      <button data-page="reports">报表</button>
+      <button data-page="assets">资产</button>
+      <button data-page="planning">规划</button>
+      <button data-page="settings">设置</button>
+    </nav>
+
+    <dialog id="modal" class="modal">
+      <div id="modal-content"></div>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
